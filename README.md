@@ -43,8 +43,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 手動除錯：`scripts\run-once.ps1`。
 
 ## Windows 執行檔（免裝 Python）
-下載：<https://github.com/auguswen/baihua-universal-bridge/releases/download/v1.0.0/baihua-bridge.exe>
-（SHA256 同目錄 `baihua-bridge.exe.sha256`；由 GitHub Actions 在 Windows 上以 PyInstaller 打包並實測。）
+執行檔 `baihua-bridge.exe` 以 PyInstaller onefile 在 Windows 打包實測（2026-12-28 本機版 SHA256 `1090f67f48a53526c1e5ec74137a2b61e49d90b561a610830bfddd140f082c6e`，8,819,005 bytes）。
+GitHub Release 上傳待 workflow 權限開通後由 Actions 自動打包；在此之前用下方 build 腳本自行打包，或用小秘交付的 zip。
 部署路徑：程式 `D:\AI\baihua-universal-bridge\baihua-bridge.exe`、資料 `E:\AI_Data\BridgeData`、不占 F:。
 ```powershell
 D:\AI\baihua-universal-bridge\baihua-bridge.exe --data E:\AI_Data\BridgeData --config D:\AI\baihua-universal-bridge\config.json worker
