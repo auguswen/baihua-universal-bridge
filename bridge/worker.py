@@ -22,8 +22,11 @@ class Worker:
             except OSError: return
     def _allowed(self,task):
         senders=self.cfg.get("allowed_senders"); models=self.cfg.get("allowed_models")
-        if senders and task["from"] not in senders: return "sender not in allowlist"
-        if models and task["requested_model"] not in models: return "model not in allowlist"
+        # fail-closed：缺設定/空白名單一律拒絕，不跳過白名單
+        if not senders: return "allowed_senders not configured (fail-closed)"
+        if not models: return "allowed_models not configured (fail-closed)"
+        if task["from"] not in senders: return "sender not in allowlist"
+        if task["requested_model"] not in models: return "model not in allowlist"
         return None
     def run_once(self):
         self.q.heartbeat(self.worker_id)

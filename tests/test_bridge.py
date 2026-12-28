@@ -185,3 +185,30 @@ class T(unittest.TestCase):
             self.assertEqual(self.q.status(t["task_id"])["location"],"outbox")
         finally: watcher.stop(); wth.join(timeout=2)
 if __name__=="__main__": unittest.main()
+
+class TestDefaultLaunch(unittest.TestCase):
+    def test_no_args_defaults_to_worker_windows(self):
+        from bridge.cli import default_worker_args
+        args=default_worker_args([],base_dir=r"D:\AI\baihua-universal-bridge",platform="win32")
+        self.assertEqual(args[-1],"worker")
+        self.assertIn(r"E:\AI_Data\BridgeData",args)
+        self.assertTrue(any(a.endswith("config.json") for a in args))
+    def test_explicit_args_unchanged(self):
+        from bridge.cli import default_worker_args
+        self.assertEqual(default_worker_args(["--help"]),"--help".split())
+
+class TestConfigFailClosed(unittest.TestCase):
+    def test_missing_config_created_with_allowlists(self):
+        from bridge.cli import load_config
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"config.json"; cfg=load_config(p)
+            self.assertTrue(p.exists()); self.assertTrue(cfg["allowed_senders"]); self.assertTrue(cfg["allowed_models"])
+    def test_empty_allowlist_refused(self):
+        from bridge.cli import load_config
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"config.json"; p.write_text('{"allowed_senders":[],"allowed_models":[]}')
+            self.assertRaises(SystemExit,load_config,p)
+    def test_worker_no_config_rejects(self):
+        with tempfile.TemporaryDirectory() as d:
+            q=FileQueue(d); t=task(); q.submit(t); r=Worker(q,{}).run_once()
+            self.assertEqual(r["status"],"rejected"); self.assertIn("fail-closed",r["error"])
