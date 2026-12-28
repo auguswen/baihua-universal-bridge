@@ -13,9 +13,12 @@ class MockAdapter:
     """明說是 mock：只供測試/驗收流程，不代表真模型。"""
     name="mock"
     def __init__(self,actual_model=None,output="mock-ok",tool_calls=1):
-        self._actual=actual_model; self._output=output; self._tc=tool_calls
+        # 預設身分固定 mock-model，禁止以 requested_model 代填冒充真模型（UB-20261228-02 P0）
+        self._actual=actual_model if actual_model is not None else "mock-model"
+        self._output=output; self._tc=tool_calls
     def run(self,task):
-        return AdapterResult(self._actual if self._actual is not None else task["requested_model"],self._output,self._tc,{"mock":True})
+        return AdapterResult(self._actual,self._output,self._tc,
+            {"mock":True,"identity_source":"mock_simulated"})
 
 class OllamaAdapter:
     name="ollama"
@@ -73,8 +76,8 @@ class CliAdapter:
                 if obj.get("type") in ("tool_call","function_call"): tc+=1
                 elif isinstance(obj.get("tool_calls"),list): tc+=len(obj["tool_calls"])
         return AdapterResult(self.actual_model,p.stdout.strip(),tc,
-            {"adapter":"cli","returncode":p.returncode,"tool_call_source":"structured_events_only",
-             "identity_source":"config_declared"})
+            {"adapter":"cli","returncode":p.returncode,"stderr":(p.stderr or "").strip()[-2000:],
+             "tool_call_source":"structured_events_only","identity_source":"config_declared"})
 
 def build_adapter(cfg,task):
     kind=task.get("adapter","mock"); a=(cfg.get("adapters") or {}).get(kind) or {}

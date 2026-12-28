@@ -50,3 +50,10 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 - CLI 純文字輸出不計工具呼叫；只計結構化 JSON 事件（`type=tool_call/function_call` 或 `tool_calls` 陣列）。
 - `attempts` 於 claim 當下 +1 並持久化寫回 processing，異常中斷後依持久化次數恢復/進 dead。
 - 回歸測試新增 7 項，全測試 23/23。
+
+## 2026-12-28 GPT UB-20261228-02 修復
+- Mock 預設身分固定 `mock-model`，禁止以 requested 代填；mock 模擬身分不得滿足真模型請求（即使設定寫成真模型名），worker 以 `model_mismatch:mock_simulated_identity_cannot_satisfy_requested_model` 停止進 dead。
+- 跨狀態去重：同 task_id 在 inbox/processing/outbox/dead/ack 任一存在，submit 直接拒絕；worker 若發現已有最終結果，不重跑 adapter、不覆寫首次結果。
+- CLI 非零退出碼判 `failed`（`cli_nonzero_exit:returncode=N`），保留 stdout、returncode 與 stderr 診斷。
+- recover 同步 status 與實際位置（回 inbox=`pending`、進 dead=`dead`），並清除舊 ack 回執；status 查詢 ack 不再遮蔽目前位置。
+- 回歸測試新增 7 項，全測試 30/30。

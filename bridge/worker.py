@@ -2,6 +2,7 @@
 requested≠actual 立即報錯停止；零產出/零工具呼叫不無限重派（max_attempts 預設1）。"""
 from __future__ import annotations
 import logging, time
+from pathlib import Path
 from .adapters import build_adapter
 from .schema import make_ack, make_result
 log=logging.getLogger("bridge")
@@ -18,6 +19,11 @@ class Worker:
         self.q.heartbeat(self.worker_id)
         task,proc=self.q.claim_next()
         if task is None: return None
+        # 跨狀態去重：已有最終結果（outbox/dead）不得重跑 adapter、不得覆寫首次結果
+        existing=self.q.existing_result(task["task_id"])
+        if existing is not None:
+            if proc and Path(proc).exists(): Path(proc).unlink()
+            log.error("duplicate_task_id task=%s kept_first_result",task["task_id"]); return existing
         # attempts 已由 claim_next 持久化 +1
         err=self._allowed(task)
         if err:
@@ -39,9 +45,19 @@ class Worker:
         if not res.actual_model:
             r=make_result(task,"failed",None,res.output,error="model_identity_unknown: actual_model missing, stopped without substituting requested_model",tool_calls=res.tool_calls)
             self.q.dead(task,proc,r); log.error("model_identity_unknown task=%s",task["task_id"]); return r
+        # Mock 模擬身分不得滿足真模型請求，即使設定把 actual 寫成真模型名
+        if res.evidence.get("mock") and not str(task["requested_model"]).startswith("mock"):
+            r=make_result(task,"failed",res.actual_model,res.output,res.evidence,
+                          error="model_mismatch:mock_simulated_identity_cannot_satisfy_requested_model",tool_calls=res.tool_calls)
+            self.q.dead(task,proc,r); log.error("mock_impersonation task=%s",task["task_id"]); return r
         if res.actual_model!=task["requested_model"]:
             r=make_result(task,"failed",res.actual_model,res.output,error="model_mismatch:requested!=actual, stopped",tool_calls=res.tool_calls)
             self.q.dead(task,proc,r); return r
+        rc=res.evidence.get("returncode")
+        if rc not in (None,0):
+            r=make_result(task,"failed",res.actual_model,res.output,res.evidence,
+                          error=f"cli_nonzero_exit:returncode={rc}",tool_calls=res.tool_calls)
+            self.q.dead(task,proc,r); log.error("cli_nonzero_exit task=%s rc=%s",task["task_id"],rc); return r
         if not (res.output or "").strip() and res.tool_calls==0 and not res.evidence.get("files"):
             r=make_result(task,"failed",res.actual_model,"",res.evidence,
                           error="zero_output: no output/tool_calls/files, stopped without infinite retry")

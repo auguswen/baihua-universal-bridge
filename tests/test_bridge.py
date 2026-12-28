@@ -100,4 +100,43 @@ class T(unittest.TestCase):
         t=task(max_attempts=1); self.q.submit(t); _,proc=self.q.claim_next()
         os.utime(proc,(time.time()-9999,)*2); self.q.recover(60)
         self.assertEqual(self.q.status(t["task_id"])["location"],"dead")
+
+    # --- GPT UB-20261228-02 回歸 ---
+    def test_mock_cannot_satisfy_real_model(self):
+        t=task(requested_model="gpt-oss:20b"); self.q.submit(t); r=Worker(self.q,CFG).run_once()
+        self.assertEqual(r["status"],"failed"); self.assertEqual(r["actual_model"],"mock-model")
+        self.assertIn("mock_simulated",r["error"]); self.assertEqual(self.q.status(t["task_id"])["location"],"dead")
+    def test_mock_configured_impersonation_blocked(self):
+        cfg=dict(CFG,adapters={"mock":{"actual_model":"gpt-oss:20b","output":"ok","tool_calls":1}})
+        t=task(requested_model="gpt-oss:20b"); self.q.submit(t); r=Worker(self.q,cfg).run_once()
+        self.assertEqual(r["status"],"failed"); self.assertIn("mock_simulated",r["error"])
+    def test_duplicate_after_succeeded_rejected_keeps_first(self):
+        t=task(); self.q.submit(t); w=Worker(self.q,CFG); r1=w.run_once()
+        self.assertEqual(r1["status"],"succeeded")
+        self.assertRaises(ValueError,self.q.submit,t)
+        self.assertIsNone(w.run_once())
+        kept=json.loads((Path(self.tmp)/"outbox"/f"{t['task_id']}.json").read_text())
+        self.assertEqual(kept["finished_at"],r1["finished_at"])
+    def test_duplicate_in_dead_rejected(self):
+        cfg=dict(CFG,adapters={"mock":{"output":"","tool_calls":0}})
+        t=task(); self.q.submit(t); Worker(self.q,cfg).run_once()
+        self.assertEqual(self.q.status(t["task_id"])["location"],"dead")
+        self.assertRaises(ValueError,self.q.submit,t)
+    def test_cli_nonzero_exit_failed(self):
+        code="import sys;print('partial');print('boom',file=sys.stderr);sys.exit(1)"
+        cfg=dict(CFG,allowed_cli_commands=[sys.executable],
+                 adapters={"cli":{"command":[sys.executable,"-c",code],"actual_model":"mock-model"}})
+        t=task(adapter="cli"); self.q.submit(t); r=Worker(self.q,cfg).run_once()
+        self.assertEqual(r["status"],"failed"); self.assertIn("cli_nonzero_exit",r["error"])
+        self.assertEqual(r["evidence"]["returncode"],1); self.assertIn("boom",r["evidence"]["stderr"])
+        self.assertEqual(r["output"],"partial"); self.assertEqual(self.q.status(t["task_id"])["location"],"dead")
+    def test_recover_to_dead_status_synced(self):
+        t=task(); self.q.submit(t); _,proc=self.q.claim_next()
+        os.utime(proc,(time.time()-9999,)*2); self.q.recover(60)
+        st=self.q.status(t["task_id"]); self.assertEqual(st["location"],"dead"); self.assertEqual(st["status"],"dead")
+    def test_recover_to_inbox_status_pending_ack_not_masking(self):
+        t=task(max_attempts=2); self.q.submit(t); claimed,proc=self.q.claim_next()
+        self.q.write_ack({"task_id":t["task_id"],"status":"acked","requested_model":"mock-model","actual_model":"mock-model"})
+        os.utime(proc,(time.time()-9999,)*2); self.q.recover(60)
+        st=self.q.status(t["task_id"]); self.assertEqual(st["location"],"inbox"); self.assertEqual(st["status"],"pending")
 if __name__=="__main__": unittest.main()
