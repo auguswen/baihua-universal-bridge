@@ -44,3 +44,9 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 
 ## GPT 驗收
 看 [`acceptance/README.md`](acceptance/README.md)：驗收清單、範例任務、預期回執、判定方式。
+
+## 2026-12-28 GPT 複核修復
+- HTTP 回應缺 `model`：actual_model 記為未知，worker 以 `model_identity_unknown` 停止進 dead，禁止以 requested 代填。
+- CLI 純文字輸出不計工具呼叫；只計結構化 JSON 事件（`type=tool_call/function_call` 或 `tool_calls` 陣列）。
+- `attempts` 於 claim 當下 +1 並持久化寫回 processing，異常中斷後依持久化次數恢復/進 dead。
+- 回歸測試新增 7 項，全測試 23/23。

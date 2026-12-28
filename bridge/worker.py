@@ -18,7 +18,7 @@ class Worker:
         self.q.heartbeat(self.worker_id)
         task,proc=self.q.claim_next()
         if task is None: return None
-        task["attempts"]=int(task.get("attempts",0))+1
+        # attempts 已由 claim_next 持久化 +1
         err=self._allowed(task)
         if err:
             r=make_result(task,"rejected",None,error=err); self.q.dead(task,proc,r); return r
@@ -36,6 +36,9 @@ class Worker:
             r=make_result(task,"failed",pre,error=f"adapter_error:{type(e).__name__}:{e}")
             self.q.dead(task,proc,r); return r
         self.q.write_ack(make_ack(task,res.actual_model))
+        if not res.actual_model:
+            r=make_result(task,"failed",None,res.output,error="model_identity_unknown: actual_model missing, stopped without substituting requested_model",tool_calls=res.tool_calls)
+            self.q.dead(task,proc,r); log.error("model_identity_unknown task=%s",task["task_id"]); return r
         if res.actual_model!=task["requested_model"]:
             r=make_result(task,"failed",res.actual_model,res.output,error="model_mismatch:requested!=actual, stopped",tool_calls=res.tool_calls)
             self.q.dead(task,proc,r); return r

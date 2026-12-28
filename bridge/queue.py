@@ -22,7 +22,9 @@ class FileQueue:
             dest=self.root/"processing"/p.name
             try: os.replace(p,dest)
             except FileNotFoundError: continue
-            t=json.loads(dest.read_text(encoding="utf-8")); validate_task(t); return t,dest
+            t=json.loads(dest.read_text(encoding="utf-8")); validate_task(t)
+            # attempts 持久化：claim 當下 +1 並寫回 processing，異常中斷不重複恢復
+            t["attempts"]=int(t.get("attempts",0))+1; self._write(dest,t); return t,dest
         return None,None
     def write_ack(self,ack): self._write(self.root/"ack"/f"{ack['task_id']}.json",ack)
     def finish(self,task,proc_path,result):

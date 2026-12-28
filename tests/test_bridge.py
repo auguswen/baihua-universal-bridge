@@ -4,7 +4,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from bridge.queue import FileQueue
 from bridge.schema import new_task, validate_task
 from bridge.worker import Worker
-from bridge.adapters import CliAdapter
+from bridge.adapters import CliAdapter, OllamaAdapter, OpenAICompatAdapter
+import bridge.adapters as adapters_mod
 
 CFG={"allowed_senders":["xiaomi","gpt"],"allowed_models":["mock-model","gpt-oss:20b"],
      "allowed_cli_commands":["codex"],"adapters":{"mock":{"output":"ok","tool_calls":1}}}
@@ -43,7 +44,7 @@ class T(unittest.TestCase):
     def test_duplicate_rejected(self):
         t=task(); self.q.submit(t); self.assertRaises(ValueError,self.q.submit,t)
     def test_recover_processing(self):
-        t=task(max_attempts=2); t["attempts"]=1; self.q.submit(t)
+        t=task(max_attempts=2); t["attempts"]=0; self.q.submit(t)
         claimed,proc=self.q.claim_next(); os.utime(proc,(time.time()-9999,)*2)
         self.assertEqual(self.q.recover(60),1); self.assertEqual(self.q.status(t["task_id"])["location"],"inbox")
     def test_recover_exhausted_to_dead(self):
@@ -59,4 +60,44 @@ class T(unittest.TestCase):
         t=task(); self.q.submit(t); r=Worker(self.q,CFG).run_once()
         self.assertEqual(r["requested_model"],r["actual_model"]); self.assertIn("evidence",r)
     def test_empty_queue(self): self.assertIsNone(Worker(self.q,CFG).run_once())
+
+    # --- GPT 2026-12-28 回歸 ---
+    def _fake_urlopen(self,payload):
+        class R:
+            def __enter__(self): return self
+            def __exit__(self,*a): pass
+            def read(self): return json.dumps(payload).encode()
+        return lambda req,timeout=None: R()
+    def test_ollama_missing_model_not_substituted(self):
+        orig=adapters_mod.urllib.request.urlopen
+        adapters_mod.urllib.request.urlopen=self._fake_urlopen({"message":{"content":"hello"}})
+        try: r=OllamaAdapter().run(task(requested_model="gpt-oss:20b"))
+        finally: adapters_mod.urllib.request.urlopen=orig
+        self.assertIsNone(r.actual_model); self.assertEqual(r.output,"hello"); self.assertEqual(r.tool_calls,0)
+    def test_openai_missing_model_not_substituted(self):
+        orig=adapters_mod.urllib.request.urlopen
+        adapters_mod.urllib.request.urlopen=self._fake_urlopen({"choices":[{"message":{"content":"hi"}}]})
+        try: r=OpenAICompatAdapter("http://x/v1").run(task(requested_model="gpt-oss:20b"))
+        finally: adapters_mod.urllib.request.urlopen=orig
+        self.assertIsNone(r.actual_model)
+    def test_worker_unknown_identity_stops_dead(self):
+        cfg=dict(CFG,adapters={"mock":{"actual_model":"","output":"x","tool_calls":1}})
+        t=task(); self.q.submit(t); r=Worker(self.q,cfg).run_once()
+        self.assertEqual(r["status"],"failed"); self.assertIn("model_identity_unknown",r["error"])
+        self.assertIsNone(r["actual_model"]); self.assertEqual(self.q.status(t["task_id"])["location"],"dead")
+    def test_cli_plain_text_not_tool_call(self):
+        a=CliAdapter([sys.executable,"-c","print('hello')"],"mock-model",[sys.executable])
+        r=a.run(task()); self.assertEqual(r.output,"hello"); self.assertEqual(r.tool_calls,0)
+    def test_cli_structured_tool_event_counted(self):
+        code="import json;print(json.dumps({'type':'tool_call','name':'x'}));print('done')"
+        a=CliAdapter([sys.executable,"-c",code],"mock-model",[sys.executable])
+        r=a.run(task()); self.assertEqual(r.tool_calls,1)
+    def test_attempts_persisted_on_claim(self):
+        t=task(max_attempts=3); self.q.submit(t); claimed,proc=self.q.claim_next()
+        on_disk=json.loads(Path(proc).read_text())
+        self.assertEqual(claimed["attempts"],1); self.assertEqual(on_disk["attempts"],1)
+    def test_recover_after_claim_uses_persisted_attempts(self):
+        t=task(max_attempts=1); self.q.submit(t); _,proc=self.q.claim_next()
+        os.utime(proc,(time.time()-9999,)*2); self.q.recover(60)
+        self.assertEqual(self.q.status(t["task_id"])["location"],"dead")
 if __name__=="__main__": unittest.main()

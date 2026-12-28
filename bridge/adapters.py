@@ -15,7 +15,7 @@ class MockAdapter:
     def __init__(self,actual_model=None,output="mock-ok",tool_calls=1):
         self._actual=actual_model; self._output=output; self._tc=tool_calls
     def run(self,task):
-        return AdapterResult(self._actual or task["requested_model"],self._output,self._tc,{"mock":True})
+        return AdapterResult(self._actual if self._actual is not None else task["requested_model"],self._output,self._tc,{"mock":True})
 
 class OllamaAdapter:
     name="ollama"
@@ -29,8 +29,10 @@ class OllamaAdapter:
             headers={"Content-Type":"application/json"})
         with urllib.request.urlopen(req,timeout=task.get("timeout_seconds",300)) as r:
             data=json.loads(r.read())
-        return AdapterResult(data.get("model") or task["requested_model"],
-            (data.get("message") or {}).get("content",""),0,{"adapter":"ollama"})
+        msg=data.get("message") or {}
+        # 缺 model = 身分未知，禁止以 requested 代填（GPT 2026-12-28 驗收缺陷）
+        return AdapterResult(data.get("model") or None,
+            msg.get("content",""),len(msg.get("tool_calls") or []),{"adapter":"ollama"})
 
 class OpenAICompatAdapter:
     """OpenAI-compatible HTTP（雲端或本機皆可）。api_key_env 只填環境變數名稱。"""
@@ -47,7 +49,7 @@ class OpenAICompatAdapter:
         with urllib.request.urlopen(req,timeout=task.get("timeout_seconds",300)) as r:
             data=json.loads(r.read())
         msg=((data.get("choices") or [{}])[0].get("message") or {})
-        return AdapterResult(data.get("model") or task["requested_model"],
+        return AdapterResult(data.get("model") or None,
             msg.get("content") or "",len(msg.get("tool_calls") or []),{"adapter":"openai_compat"})
 
 class CliAdapter:
@@ -62,8 +64,17 @@ class CliAdapter:
             return AdapterResult(self.actual_model,"",0,{"adapter":"cli","preflight":"model_mismatch"})
         p=subprocess.run(self.command,input=task["task"],capture_output=True,text=True,
             timeout=task.get("timeout_seconds",300))
-        return AdapterResult(self.actual_model,p.stdout.strip(),1 if p.stdout.strip() else 0,
-            {"adapter":"cli","returncode":p.returncode})
+        # 純文字輸出不是工具呼叫；只計結構化事件（JSON line: type=tool_call/function_call 或 tool_calls 陣列）
+        tc=0
+        for line in p.stdout.splitlines():
+            try: obj=json.loads(line)
+            except Exception: continue
+            if isinstance(obj,dict):
+                if obj.get("type") in ("tool_call","function_call"): tc+=1
+                elif isinstance(obj.get("tool_calls"),list): tc+=len(obj["tool_calls"])
+        return AdapterResult(self.actual_model,p.stdout.strip(),tc,
+            {"adapter":"cli","returncode":p.returncode,"tool_call_source":"structured_events_only",
+             "identity_source":"config_declared"})
 
 def build_adapter(cfg,task):
     kind=task.get("adapter","mock"); a=(cfg.get("adapters") or {}).get(kind) or {}
