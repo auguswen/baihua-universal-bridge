@@ -177,6 +177,7 @@ class T(unittest.TestCase):
         t=task(adapter="cli",max_attempts=2); self.q.submit(t)
         owner=Worker(self.q,cfg,"owner"); result={}
         th=threading.Thread(target=lambda:result.update(r=owner.run_once()),daemon=True); th.start()
+        self.assertTrue(self._wait_location(t["task_id"],"processing"))
         watcher=Worker(self.q,cfg,"watcher")
         wth=threading.Thread(target=watcher.run_forever,kwargs={"poll_seconds":0.05},daemon=True); wth.start()
         try:
