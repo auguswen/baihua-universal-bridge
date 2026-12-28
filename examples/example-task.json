@@ -1,0 +1,11 @@
+{
+  "task_id": "example-001", "from": "xiaomi", "to": "gpt",
+  "requested_model": "mock-model", "actual_model": null, "adapter": "mock",
+  "task": "範例：回報橋接是否收到任務",
+  "constraints": ["不付費", "不默默換模型"],
+  "acceptance_criteria": ["ack 存在", "result requested=actual", "evidence 齊"],
+  "evidence_required": ["result", "tests_or_files"],
+  "status": "pending", "attempts": 0, "max_attempts": 1,
+  "timeout_seconds": 300, "created_at": "2026-12-28T00:00:00+00:00",
+  "updated_at": "2026-12-28T00:00:00+00:00"
+}

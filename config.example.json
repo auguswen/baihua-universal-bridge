@@ -1,0 +1,12 @@
+{
+  "allowed_senders": ["xiaomi", "gpt", "wen"],
+  "allowed_models": ["gpt-oss:20b", "qwen3.5:9b", "mock-model"],
+  "allowed_cli_commands": ["codex"],
+  "lease_seconds": 600,
+  "adapters": {
+    "mock": {"output": "mock-ok", "tool_calls": 1},
+    "ollama": {"base_url": "http://127.0.0.1:11434"},
+    "openai_compat": {"base_url": "http://127.0.0.1:11434/v1", "api_key_env": "BRIDGE_API_KEY"},
+    "cli": {"command": ["codex", "exec", "-"], "actual_model": "gpt-oss:20b"}
+  }
+}

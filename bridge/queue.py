@@ -1,0 +1,51 @@
+"""檔案佇列：inbox→processing→outbox，ack/heartbeat/dead。
+原子 rename claim；重啟時 processing 逾 lease 的任務依 attempts 恢復或進 dead，不遺失。"""
+from __future__ import annotations
+import json, os, time
+from pathlib import Path
+from .schema import validate_task, now
+
+DIRS=["inbox","processing","outbox","ack","dead"]
+class FileQueue:
+    def __init__(self,root):
+        self.root=Path(root)
+        for d in DIRS: (self.root/d).mkdir(parents=True,exist_ok=True)
+    def _write(self,path,obj):
+        tmp=path.with_suffix(".tmp"); tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding="utf-8")
+        os.replace(tmp,path)
+    def submit(self,task):
+        validate_task(task); p=self.root/"inbox"/f"{task['task_id']}.json"
+        if p.exists(): raise ValueError("duplicate task_id")
+        self._write(p,task); return p
+    def claim_next(self):
+        for p in sorted((self.root/"inbox").glob("*.json")):
+            dest=self.root/"processing"/p.name
+            try: os.replace(p,dest)
+            except FileNotFoundError: continue
+            t=json.loads(dest.read_text(encoding="utf-8")); validate_task(t); return t,dest
+        return None,None
+    def write_ack(self,ack): self._write(self.root/"ack"/f"{ack['task_id']}.json",ack)
+    def finish(self,task,proc_path,result):
+        self._write(self.root/"outbox"/f"{task['task_id']}.json",result)
+        if proc_path and Path(proc_path).exists(): Path(proc_path).unlink()
+    def dead(self,task,proc_path,result):
+        self._write(self.root/"dead"/f"{task['task_id']}.json",result)
+        if proc_path and Path(proc_path).exists(): Path(proc_path).unlink()
+    def heartbeat(self,worker_id,actual_model=None):
+        self._write(self.root/"heartbeat.json",{"worker_id":worker_id,"actual_model":actual_model,"at":now(),"pid":os.getpid()})
+    def status(self,task_id):
+        for d in ["outbox","dead","ack","processing","inbox"]:
+            p=self.root/d/f"{task_id}.json"
+            if p.exists(): return {"task_id":task_id,"location":d,**json.loads(p.read_text(encoding="utf-8"))}
+        return {"task_id":task_id,"location":"not_found","status":"not_found"}
+    def recover(self,lease_seconds=600):
+        recovered=0
+        for p in (self.root/"processing").glob("*.json"):
+            if time.time()-p.stat().st_mtime<lease_seconds: continue
+            t=json.loads(p.read_text(encoding="utf-8"))
+            if int(t.get("attempts",0))<int(t.get("max_attempts",1)):
+                os.replace(p,self.root/"inbox"/p.name)
+            else:
+                os.replace(p,self.root/"dead"/p.name)
+            recovered+=1
+        return recovered
