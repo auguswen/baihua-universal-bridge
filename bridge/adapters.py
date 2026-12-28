@@ -25,9 +25,15 @@ class OllamaAdapter:
     def __init__(self,base_url="http://127.0.0.1:11434"):
         self.base_url=base_url.rstrip("/")
     def run(self,task):
-        body=json.dumps({"model":task["requested_model"],"stream":False,
+        payload={"model":task["requested_model"],"stream":False,
             "messages":[{"role":"user","content":task["task"]}],
-            "options":{}}).encode()
+            "options":{}}
+        evidence={"adapter":"ollama"}
+        if "think" in task:
+            if task["requested_model"]!="gpt-oss:20b" or task["think"]!="low":
+                raise ValueError("unsupported think/model")
+            payload["think"]=evidence["think_sent"]="low"
+        body=json.dumps(payload).encode()
         req=urllib.request.Request(self.base_url+"/api/chat",data=body,
             headers={"Content-Type":"application/json"})
         with urllib.request.urlopen(req,timeout=task.get("timeout_seconds",300)) as r:
@@ -35,7 +41,7 @@ class OllamaAdapter:
         msg=data.get("message") or {}
         # 缺 model = 身分未知，禁止以 requested 代填（GPT 2026-12-28 驗收缺陷）
         return AdapterResult(data.get("model") or None,
-            msg.get("content",""),len(msg.get("tool_calls") or []),{"adapter":"ollama"})
+            msg.get("content",""),len(msg.get("tool_calls") or []),evidence)
 
 class OpenAICompatAdapter:
     """OpenAI-compatible HTTP（雲端或本機皆可）。api_key_env 只填環境變數名稱。"""
