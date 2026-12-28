@@ -1,7 +1,7 @@
 """檔案佇列：inbox→processing→outbox，ack/heartbeat/dead。
 原子 rename claim；重啟時 processing 逾 lease 的任務依 attempts 恢復或進 dead，不遺失。"""
 from __future__ import annotations
-import json, os, time
+import json, os, threading, time, uuid
 from pathlib import Path
 from .schema import validate_task, now
 
@@ -11,7 +11,9 @@ class FileQueue:
         self.root=Path(root)
         for d in DIRS: (self.root/d).mkdir(parents=True,exist_ok=True)
     def _write(self,path,obj):
-        tmp=path.with_suffix(".tmp"); tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding="utf-8")
+        # tmp 檔名唯一（pid+thread+uuid）：多 worker 同寫 heartbeat/同名檔不得互搶 tmp
+        tmp=path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex}.tmp")
+        tmp.write_text(json.dumps(obj,ensure_ascii=False,indent=2),encoding="utf-8")
         os.replace(tmp,path)
     def existing_result(self,task_id):
         for d in ["outbox","dead"]:

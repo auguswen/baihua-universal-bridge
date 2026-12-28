@@ -1,4 +1,4 @@
-import json, os, sys, tempfile, time, unittest
+import json, os, sys, tempfile, threading, time, unittest
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from bridge.queue import FileQueue
@@ -139,4 +139,49 @@ class T(unittest.TestCase):
         self.q.write_ack({"task_id":t["task_id"],"status":"acked","requested_model":"mock-model","actual_model":"mock-model"})
         os.utime(proc,(time.time()-9999,)*2); self.q.recover(60)
         st=self.q.status(t["task_id"]); self.assertEqual(st["location"],"inbox"); self.assertEqual(st["status"],"pending")
+    # --- GPT UB-20261228-04 常駐恢復回歸 ---
+    def _wait_location(self,task_id,location,timeout=8):
+        deadline=time.time()+timeout
+        while time.time()<deadline:
+            if self.q.status(task_id)["location"]==location: return True
+            time.sleep(0.05)
+        return False
+    def test_run_forever_recovers_after_lease_without_second_restart(self):
+        # 租期前重啟：舊任務 claim 後 worker 中斷，mtime 仍新鮮；新 worker 常駐迴圈
+        # 必須在租期到期後自動 recover 並完成，不得卡 processing、不得需要二次重啟。
+        cfg=dict(CFG,lease_seconds=1)
+        t=task(max_attempts=2); self.q.submit(t); self.q.claim_next()  # 模擬中斷，attempts=1
+        w=Worker(self.q,cfg); th=threading.Thread(target=w.run_forever,kwargs={"poll_seconds":0.05},daemon=True)
+        th.start()
+        try:
+            self.assertTrue(self._wait_location(t["task_id"],"outbox"),
+                            f"stuck at {self.q.status(t['task_id'])['location']}")
+            self.assertEqual(self.q.status(t["task_id"])["status"],"succeeded")
+        finally: w.stop(); th.join(timeout=2)
+    def test_run_forever_recover_exhausted_to_dead_without_second_restart(self):
+        cfg=dict(CFG,lease_seconds=1)
+        t=task(max_attempts=1); self.q.submit(t); self.q.claim_next()  # attempts=1 已耗盡
+        w=Worker(self.q,cfg); th=threading.Thread(target=w.run_forever,kwargs={"poll_seconds":0.05},daemon=True)
+        th.start()
+        try:
+            self.assertTrue(self._wait_location(t["task_id"],"dead"),
+                            f"stuck at {self.q.status(t['task_id'])['location']}")
+            self.assertEqual(self.q.status(t["task_id"])["status"],"dead")
+        finally: w.stop(); th.join(timeout=2)
+    def test_alive_long_task_not_stolen_by_periodic_recover(self):
+        # 存活長任務執行超過租期：續租保持 processing 新鮮，另一 worker 的定期
+        # recover 不得誤重派；最終由原 worker 完成且只執行一次。
+        code="import time;time.sleep(2.5);print('done')"
+        cfg=dict(CFG,lease_seconds=1,allowed_cli_commands=[sys.executable],
+                 adapters={"cli":{"command":[sys.executable,"-c",code],"actual_model":"mock-model"}})
+        t=task(adapter="cli",max_attempts=2); self.q.submit(t)
+        owner=Worker(self.q,cfg,"owner"); result={}
+        th=threading.Thread(target=lambda:result.update(r=owner.run_once()),daemon=True); th.start()
+        watcher=Worker(self.q,cfg,"watcher")
+        wth=threading.Thread(target=watcher.run_forever,kwargs={"poll_seconds":0.05},daemon=True); wth.start()
+        try:
+            th.join(timeout=8); self.assertFalse(th.is_alive())
+            self.assertEqual(result["r"]["status"],"succeeded")
+            self.assertEqual(self.q.status(t["task_id"])["location"],"outbox")
+        finally: watcher.stop(); wth.join(timeout=2)
 if __name__=="__main__": unittest.main()
