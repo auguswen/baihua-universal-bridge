@@ -42,6 +42,15 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 建立開機/登入自動啟動的排程工作、失敗自動重啟；佇列在 E:，重開機後 recover 恢復。
 手動除錯：`scripts\run-once.ps1`。
 
+## Windows 執行檔（免裝 Python）
+下載：<https://github.com/auguswen/baihua-universal-bridge/releases/download/v1.0.0/baihua-bridge.exe>
+（SHA256 同目錄 `baihua-bridge.exe.sha256`；由 GitHub Actions 在 Windows 上以 PyInstaller 打包並實測。）
+部署路徑：程式 `D:\AI\baihua-universal-bridge\baihua-bridge.exe`、資料 `E:\AI_Data\BridgeData`、不占 F:。
+```powershell
+D:\AI\baihua-universal-bridge\baihua-bridge.exe --data E:\AI_Data\BridgeData --config D:\AI\baihua-universal-bridge\config.json worker
+```
+自己打包：`powershell -ExecutionPolicy Bypass -File scripts\build-exe.ps1`（產出 `dist\baihua-bridge.exe`）。
+
 ## GPT 驗收
 看 [`acceptance/README.md`](acceptance/README.md)：驗收清單、範例任務、預期回執、判定方式。
 
@@ -57,3 +66,8 @@ powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
 - CLI 非零退出碼判 `failed`（`cli_nonzero_exit:returncode=N`），保留 stdout、returncode 與 stderr 診斷。
 - recover 同步 status 與實際位置（回 inbox=`pending`、進 dead=`dead`），並清除舊 ack 回執；status 查詢 ack 不再遮蔽目前位置。
 - 回歸測試新增 7 項，全測試 30/30。
+
+## 2026-12-28 GPT UB-20261228-04 修復＋執行檔
+- 常駐迴圈每輪 recover：租期前重啟的舊任務到期後自動恢復，無需二次重啟；存活長任務背景續租不被誤搶。
+- 全測試 33/33；GPT 第五次獨立驗收通過（雲端核心），Windows 實機常駐與真模型連線仍待實測。
+- 新增 Windows 執行檔打包（`bridge_exe.py`、`scripts/build-exe.ps1`、GitHub Actions 自動打包上傳 Release）。
