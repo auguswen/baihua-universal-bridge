@@ -44,18 +44,27 @@ def main(argv=None):
     sub=ap.add_subparsers(dest="cmd",required=True)
     s=sub.add_parser("submit"); s.add_argument("--from",dest="sender",required=True); s.add_argument("--to",required=True)
     s.add_argument("--model",required=True); s.add_argument("--adapter",default="mock"); s.add_argument("--task",required=True)
+    s.add_argument("--think", choices=["low"])
     s.add_argument("--accept",action="append",required=True)
     w=sub.add_parser("worker"); w.add_argument("--once",action="store_true")
     st=sub.add_parser("status"); st.add_argument("task_id")
     a=ap.parse_args(argv); q=FileQueue(a.data)
     cfg=load_config(a.config)
     if a.cmd=="submit":
-        t=new_task(a.sender,a.to,a.model,a.task,a.accept,adapter=a.adapter); q.submit(t); print(json.dumps(t,ensure_ascii=False))
+        t=new_task(a.sender,a.to,a.model,a.task,a.accept,adapter=a.adapter)
+        if a.think:
+            if (a.adapter,a.model)!=("ollama","gpt-oss:20b"):
+                ap.error("--think low requires --adapter ollama --model gpt-oss:20b")
+            t["think"]=a.think
+        q.submit(t); print(json.dumps(t,ensure_ascii=False))
     elif a.cmd=="worker":
         wk=Worker(q,cfg)
         if a.once: print(json.dumps(wk.run_once(),ensure_ascii=False))
         else:
             print(f"baihua-bridge worker started data={a.data} config={a.config}",flush=True)
+            if cfg.get("ub09_enabled") is True:
+                from .ub09 import start_board
+                start_board(q,cfg)
             wk.run_forever()
     elif a.cmd=="status": print(json.dumps(q.status(a.task_id),ensure_ascii=False))
 if __name__=="__main__": main()
